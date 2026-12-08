@@ -206,7 +206,11 @@ jobs:
         with:
           name: ffmpeg-${{ matrix.rid }}
           path: native/out/${{ matrix.rid }}/native
-      - name: miniaudio, SoundTouch and the VST3 host
+      # UI-11: projectM's shim creates its OpenGL context with EGL on Linux (headers and GLVND link libraries).
+      - name: OpenGL and EGL headers
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y libegl-dev libgl-dev libopengl-dev
+      - name: miniaudio, SoundTouch, the VST3 host and projectM
         shell: bash
         run: |
           # Configuring clones miniaudio and the VST3 SDK (GitHub) and SoundTouch (codeberg.org), which sometimes fails: try three times.

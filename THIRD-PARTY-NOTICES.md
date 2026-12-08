@@ -57,6 +57,9 @@ When you add a package or native library, add it here in the same pull request.
 | SoundTouch, SoundTouchDLL | LGPL-2.1 | Time-stretch | P0 pipeline / P6 use |
 | Steinberg VST 3 SDK 3.8.1 (base, pluginterfaces, public.sdk; compiled into our `at_vst3host` library and `at_vst3scan` tool; no VSTGUI) | MIT (since SDK 3.8; LICENSE.txt checked 23 Nov 2026, shipped as `VST3SDK-LICENSE.txt`) | Hosting VST3 effects in the DSP chain (EQ-06) | P12 |
 | Freeverb design by Jezar at Dreampoint (algorithm only; our own code) | Public domain | Reverb in the DSP chain (EQ-05) | P7 |
+| libprojectM 4.1.8 (`projectM-4.dll` / `libprojectM-4.so` / `libprojectM-4.dylib`), with a two-line AudioTastic patch (`native/projectm/patch_projectm.cmake`: draw the final image into the caller's framebuffer) | **LGPL-2.1-or-later**, as its own shared library; license text shipped as `PROJECTM-LICENSE.txt`; the patch is published with our sources | MilkDrop-style visualisations (UI-11), through our `at_projectm` shim (ours) | UI-11 |
+| Inside libprojectM: projectm-eval (expression evaluator), hlslparser (shader translation), SOIL2 with stb_image (image loading) | MIT; MIT; SOIL2 and stb public domain / MIT, one SOIL2 file (`etc1_utils`) Apache-2.0. Shipped as `PROJECTM-EVAL-LICENSE.txt` and `HLSLPARSER-LICENSE.txt` | Preset equations, preset shaders, preset textures | UI-11 |
+| GLEW 2.3.1 (`glew32.dll`, Windows only) | Modified BSD (3-clause) and MIT, shipped as `GLEW-LICENSE.txt` | Loading OpenGL functions for projectM and the shim on Windows | UI-11 |
 | libopenmpt 0.8.10 | BSD-3-Clause (parts BSL-1.0) | Tracker modules in the libopenmpt plugin (FM-07) | P4 |
 | openmpt-mpg123 (mpg123, shipped with libopenmpt on Windows) | LGPL-2.1 (separate, replaceable DLL) | MP3-compressed samples inside modules | P4 |
 | openmpt-ogg, openmpt-vorbis (libogg, libvorbis, shipped with libopenmpt on Windows) | BSD-3-Clause | Vorbis-compressed samples inside modules | P4 |

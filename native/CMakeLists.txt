@@ -139,3 +139,58 @@ if(AT_VST3_TEST_PLUGINS)
   install(DIRECTORY "${CMAKE_BINARY_DIR}/VST3/$<CONFIG>/adelay.vst3" DESTINATION vst3-test)
 endif()
 endif()
+
+# --- projectM + the at_projectm shim (UI-11, MilkDrop-style visualisations) --------------------------------------
+# libprojectM 4 (LGPL-2.1) as its own shared library (projectM-4.dll / libprojectM-4.so / .dylib), patched so frames can
+# be drawn into our own framebuffer (projectm/patch_projectm.cmake). On Windows projectM calls OpenGL through GLEW
+# (BSD-3/MIT), which must then be a shared library too: projectM and our shim share its function pointers, and the
+# shim initialises them (projectM never calls glewInit).
+option(AT_WITH_PROJECTM "Build libprojectM and the at_projectm shim (MilkDrop-style visualisations, UI-11)" ON)
+if(AT_WITH_PROJECTM)
+set(AT_PROJECTM_TAG "v4.1.8" CACHE STRING "projectM git tag")
+if(WIN32)
+  set(BUILD_UTILS OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(glew
+    URL https://github.com/nigels-com/glew/releases/download/glew-2.3.1/glew-2.3.1.tgz
+    URL_HASH SHA256=b64790f94b926acd7e8f84c5d6000a86cb43967bd1e688b03089079799c9e889
+    SOURCE_SUBDIR build/cmake
+    EXCLUDE_FROM_ALL        # only what projectM and the shim use; no GLEW install rules of its own
+    OVERRIDE_FIND_PACKAGE)  # projectM's find_package(GLEW) then finds this build
+  FetchContent_MakeAvailable(glew)
+  target_include_directories(glew INTERFACE "$<BUILD_INTERFACE:${glew_SOURCE_DIR}/include>")
+  add_library(GLEW::glew ALIAS glew)
+  install(TARGETS glew RUNTIME DESTINATION native LIBRARY DESTINATION native)
+  install(FILES "${glew_SOURCE_DIR}/LICENSE.txt" DESTINATION native RENAME GLEW-LICENSE.txt)
+endif()
+set(ENABLE_PLAYLIST OFF CACHE BOOL "" FORCE)             # preset lists are the plugin's job
+set(ENABLE_SYSTEM_PROJECTM_EVAL OFF CACHE BOOL "" FORCE) # the bundled expression evaluator (vendor/projectm-eval)
+set(ENABLE_SDL_UI OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(projectm
+  GIT_REPOSITORY https://github.com/projectM-visualizer/projectm.git
+  GIT_TAG ${AT_PROJECTM_TAG}
+  GIT_SHALLOW TRUE
+  GIT_SUBMODULES vendor/projectm-eval
+  PATCH_COMMAND "${CMAKE_COMMAND}" -DSOURCE_DIR=<SOURCE_DIR> -P "${CMAKE_CURRENT_SOURCE_DIR}/projectm/patch_projectm.cmake")
+FetchContent_MakeAvailable(projectm)
+
+add_library(at_projectm SHARED "${CMAKE_CURRENT_SOURCE_DIR}/projectm/at_projectm.c")
+target_link_libraries(at_projectm PRIVATE libprojectM::projectM)
+target_include_directories(at_projectm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/projectm")
+set_target_properties(at_projectm PROPERTIES C_STANDARD 11 C_VISIBILITY_PRESET hidden)
+# projectM's own version string takes the top-level project's version when it is built as a subproject.
+string(REGEX REPLACE "^v" "" AT_PROJECTM_VERSION "${AT_PROJECTM_TAG}")
+target_compile_definitions(at_projectm PRIVATE AT_PROJECTM_VERSION="${AT_PROJECTM_VERSION}")
+if(WIN32)
+  target_link_libraries(at_projectm PRIVATE GLEW::glew opengl32)
+elseif(APPLE)
+  target_link_libraries(at_projectm PRIVATE "-framework OpenGL")
+else()
+  find_package(OpenGL REQUIRED COMPONENTS OpenGL EGL)
+  target_link_libraries(at_projectm PRIVATE OpenGL::OpenGL OpenGL::EGL)
+endif()
+install(TARGETS at_projectm projectM RUNTIME DESTINATION native LIBRARY DESTINATION native)
+install(FILES "${projectm_SOURCE_DIR}/LICENSE.txt" DESTINATION native RENAME PROJECTM-LICENSE.txt)
+install(FILES "${projectm_SOURCE_DIR}/vendor/projectm-eval/LICENSE.md" DESTINATION native RENAME PROJECTM-EVAL-LICENSE.txt)
+install(FILES "${projectm_SOURCE_DIR}/vendor/hlslparser/LICENSE" DESTINATION native RENAME HLSLPARSER-LICENSE.txt)
+endif()

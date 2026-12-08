@@ -15,6 +15,7 @@ AudioTastic uses a few native (C/C++) libraries and assets. They are **never com
 | OptimFROG Libraries 5.100 | closed-source freeware (policy exception, bundled) | P4 (FM-06) | `fetch_optimfrog.py` (win-x64, linux-x64, osx-x64 only; HTTP + SHA-1 from the Internet Archive) → `out/optimfrog/` |
 | GeneralUser GS v2.0.3 SoundFont (asset, not code) | GeneralUser GS License v2.0 | P4 (FM-08) | `fetch_soundfont.py` (SHA-256 pinned) → `downloads/soundfont/` |
 | VST3 host shim `at_vst3host` + scanner `at_vst3scan` (`vst3host/`), over the Steinberg VST3 SDK 3.8.1 | MIT (VST3 SDK) | P12 (EQ-06) | `CMakeLists.txt` (fetches the SDK at tag `v3.8.1_build_84`, submodules base, cmake, pluginterfaces, public.sdk only) |
+| libprojectM 4.1.8 (patched by `projectm/patch_projectm.cmake`) + AudioTastic shim `at_projectm` (`projectm/at_projectm.{h,c}`), and GLEW 2.3.1 on Windows | LGPL-2.1 (projectM, shared); GLEW BSD-3/MIT; shim: ours | UI-11 (MilkDrop-style visualisations) | `CMakeLists.txt` (fetches projectM by tag with its projectm-eval submodule; GLEW from its release archive, SHA-256 pinned). Linux needs `libegl-dev libgl-dev libopengl-dev`. The shim gives projectM its own hidden OpenGL 3.3 context (WGL / CGL / EGL) and reads frames back as BGRA |
 | ASIO shim | Steinberg ASIO licence (free, proprietary) | optional, deferred | Only if ASIO is revisited |
 
 Runtime identifiers: `win-x64`, `win-arm64`, `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`.
