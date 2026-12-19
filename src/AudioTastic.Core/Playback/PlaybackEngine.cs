@@ -158,7 +158,7 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
         ArgumentNullException.ThrowIfNull(path);
         bool Same(string? other) => other is not null &&
             string.Equals(other, path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-        return (_state != PlaybackState.Stopped && Same(Volatile.Read(ref _entry)?.Path))
+        return (_state != PlaybackState.Stopped && !IsReleased && Same(Volatile.Read(ref _entry)?.Path))
             || Same(Volatile.Read(ref _preload)?.Entry.Path)
             || (Volatile.Read(ref _fading) is not null && Same(Volatile.Read(ref _fadingPath)));
     }
@@ -166,7 +166,17 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
 
     public TimeSpan Position => _state == PlaybackState.Stopped || _track is null
         ? TimeSpan.Zero
-        : _remote is { } remote ? remote.Position : _sourceFormat.FramesToTime(AudiblePositionFrames());
+        : _remote is { } remote ? remote.Position
+        : Volatile.Read(ref _releasedTicks) is var held and >= 0 ? TimeSpan.FromTicks(held)
+        : _sourceFormat.FramesToTime(AudiblePositionFrames());
+
+    /// <summary>
+    /// PB-07 (Anders, 19 Dec 2026: a file may only be locked while it plays): while paused, the local file is closed
+    /// and this holds where it was (ticks); -1 while the deck holds the file. Resuming opens it again there.
+    /// </summary>
+    private long _releasedTicks = -1;
+
+    private bool IsReleased => Volatile.Read(ref _releasedTicks) >= 0;
 
     /// <summary>
     /// EQ-06 latency compensation: what is heard lags what the deck has handed on by the DSP chain's delay (look-ahead
@@ -623,7 +633,7 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
                 SetState(PlaybackState.Playing);
                 break;
             case PlaybackState.Paused:
-                ResumeCore();
+                await ResumeCoreAsync().ConfigureAwait(false);
                 break;
             case PlaybackState.Playing:
                 await SeekCoreAsync(TimeSpan.Zero).ConfigureAwait(false);
@@ -677,10 +687,11 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
             await FadeOutAsync(fades.OnPause ? fades.PauseMilliseconds : 0).ConfigureAwait(false);
             _graph.Paused = true;
             SetState(PlaybackState.Paused);
+            await ReleaseFileAsync().ConfigureAwait(false);
         }
         else if (_state == PlaybackState.Paused)
         {
-            ResumeCore();
+            await ResumeCoreAsync().ConfigureAwait(false);
         }
     });
 
@@ -805,6 +816,7 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
     private async Task PlayIndexCoreAsync(int index)
     {
         _waitingForDevice = false; // a new track opens the output itself
+        Volatile.Write(ref _releasedTicks, -1); // a paused, closed file is not reopened: another track starts
         SaveResumePosition(finished: _endedNaturally);
         _endedNaturally = false;
         var startAt = _startAt;
@@ -926,6 +938,10 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
             Raise(TrackChanged, new TrackChangedEventArgs(track, i, entry));
             SetState(startPaused ? PlaybackState.Paused : PlaybackState.Playing);
             SaveSession();
+            if (startPaused)
+            {
+                await ReleaseFileAsync().ConfigureAwait(false); // PB-07: a session resumed paused does not lock its file
+            }
             return;
         }
         await StopCoreAsync().ConfigureAwait(false);
@@ -1068,6 +1084,7 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
     private async Task StopCoreAsync()
     {
         _waitingForDevice = false; // a stop ends any wait for a device
+        Volatile.Write(ref _releasedTicks, -1);
         SaveResumePosition(finished: _endedNaturally);
         _endedNaturally = false;
         SaveSession();
@@ -1109,6 +1126,14 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
             Raise(PositionChanged, new PlaybackPositionEventArgs(target, Duration));
             return;
         }
+        if (IsReleased)
+        {
+            // PB-07: the paused file is closed: remember the new place, it opens there on resume.
+            var held = position < TimeSpan.Zero ? TimeSpan.Zero : _track.Duration is { } length && position > length ? length : position;
+            Volatile.Write(ref _releasedTicks, held.Ticks);
+            Raise(PositionChanged, new PlaybackPositionEventArgs(held, Duration));
+            return;
+        }
         var frame = _sourceFormat.TimeToFrames(position < TimeSpan.Zero ? TimeSpan.Zero : position);
         if (_track.Duration is { } duration)
         {
@@ -1147,13 +1172,12 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
         {
             try
             {
-                await RunAsync(() =>
+                await RunAsync(async () =>
                 {
                     if (_waitingForDevice && _state == PlaybackState.Paused && _output.GetDevices().Count > 0 && TryReopenOutput())
                     {
-                        ResumeCore();
+                        await ResumeCoreAsync().ConfigureAwait(false);
                     }
-                    return Task.CompletedTask;
                 }).ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
@@ -1190,8 +1214,108 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
         }
     }
 
-    private void ResumeCore()
+    /// <summary>
+    /// PB-07: closes the paused local file (Anders, 19 Dec 2026: files are locked only while they play, so a paused
+    /// or resumed-at-start track can be moved, renamed or deleted). The next track's preload is dropped too; it is
+    /// loaded again near the end. Streams and cast devices keep their connection.
+    /// </summary>
+    private async Task ReleaseFileAsync()
     {
+        if (_state != PlaybackState.Paused || _remote is not null || IsReleased || _track is null || _entry is not { IsUrl: false } || _waitingForDevice)
+        {
+            return;
+        }
+        var position = Position;
+        await CancelPreloadAsync().ConfigureAwait(false);
+        await _deck.UnloadAsync().ConfigureAwait(false);
+        Volatile.Write(ref _releasedTicks, position.Ticks);
+        _logger.LogDebug("Paused: closed {Path} at {Position}", _entry.Path, position);
+    }
+
+    /// <summary>
+    /// PB-07: opens the released file again at its position, paused, with its A-B loop. False when it cannot be
+    /// played any more (e.g. moved or deleted while paused); playback has then moved on to the next track.
+    /// </summary>
+    private async Task<bool> ReopenReleasedAsync()
+    {
+        var ticks = Volatile.Read(ref _releasedTicks);
+        if (ticks < 0 || _entry is not { } entry)
+        {
+            return true;
+        }
+        Volatile.Write(ref _releasedTicks, -1);
+        var position = TimeSpan.FromTicks(ticks);
+        IAudioSource source;
+        try
+        {
+            source = await Task.Run(() => OpenSource(entry)).ConfigureAwait(false);
+            if (source.CanSeek && position > TimeSpan.Zero)
+            {
+                source.Seek(source.Format.TimeToFrames(position));
+            }
+        }
+        catch (Exception ex) when (ex is AudioSourceException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            ReportError(entry.Path, ex);
+            await PlayNextAfterMissingAsync().ConfigureAwait(false);
+            return false;
+        }
+        try
+        {
+            try
+            {
+                await StartSourceAsync(source, paused: true).ConfigureAwait(false);
+            }
+            catch (DopRefusedException)
+            {
+                source.Dispose();
+                source = await Task.Run(() => OpenSource(entry, allowDop: false)).ConfigureAwait(false);
+                if (source.CanSeek && position > TimeSpan.Zero)
+                {
+                    source.Seek(source.Format.TimeToFrames(position));
+                }
+                await StartSourceAsync(source, paused: true).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or AudioSourceException or IOException)
+        {
+            await _deck.UnloadAsync().ConfigureAwait(false);
+            ReportError(entry.Path, ex);
+            await StopCoreAsync().ConfigureAwait(false);
+            return false;
+        }
+        if (_abLoop is { B: { } end } loop)
+        {
+            _deck.SetLoop(_sourceFormat.TimeToFrames(loop.A), _sourceFormat.TimeToFrames(end));
+        }
+        return true;
+    }
+
+    /// <summary>The current track's file is gone: go on with the next one in play order (or stop at the end).</summary>
+    private async Task PlayNextAfterMissingAsync()
+    {
+        if (TakeFromQueue() is { } queued)
+        {
+            await PlayIndexCoreAsync(queued).ConfigureAwait(false);
+            return;
+        }
+        SyncOrder();
+        if (_playOrder.Next(CurrentIndexCore(), trackEnded: true) is int next)
+        {
+            await PlayIndexCoreAsync(next).ConfigureAwait(false);
+        }
+        else
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task ResumeCoreAsync()
+    {
+        if (!await ReopenReleasedAsync().ConfigureAwait(false))
+        {
+            return;
+        }
         if (!TryReopenOutput())
         {
             return; // still no device: stay paused (pressing play again tries again)
@@ -1730,10 +1854,21 @@ public sealed class PlaybackEngine : IPlayerController, IDisposable
         }
         _abLoop = new AbLoop(a, b);
         await CancelPreloadAsync().ConfigureAwait(false);
-        _deck.SetLoop(_sourceFormat.TimeToFrames(a), _sourceFormat.TimeToFrames(b));
-        if (Position >= b || Position < a)
+        if (IsReleased)
         {
-            await _deck.SeekAsync(_sourceFormat.TimeToFrames(a)).ConfigureAwait(false);
+            // PB-07: the paused file is closed; the loop is set on the deck when it opens again.
+            if (Position >= b || Position < a)
+            {
+                Volatile.Write(ref _releasedTicks, a.Ticks);
+            }
+        }
+        else
+        {
+            _deck.SetLoop(_sourceFormat.TimeToFrames(a), _sourceFormat.TimeToFrames(b));
+            if (Position >= b || Position < a)
+            {
+                await _deck.SeekAsync(_sourceFormat.TimeToFrames(a)).ConfigureAwait(false);
+            }
         }
         Raise(PlayModeChanged, EventArgs.Empty);
     }

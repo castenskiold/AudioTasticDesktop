@@ -233,7 +233,8 @@ public sealed class PlaybackEngineTests : IDisposable
     public async Task Seek_lands_on_the_exact_frame()
     {
         await _engine.OpenAsync([Track("long", seconds: 30)]);
-        await _engine.PauseAsync();
+        _output.Hold = true; // the deck stands still (pausing would close the file, PB-07)
+        await Task.Delay(50, TestContext.Current.CancellationToken);
 
         await _engine.SeekAsync(TimeSpan.FromSeconds(12.345));
 

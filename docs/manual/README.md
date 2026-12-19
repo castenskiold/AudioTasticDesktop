@@ -171,7 +171,7 @@ The top row shows the logo (the main menu) and the title. The bottom row has the
 
 <img src="images/26-sleep-timer.png" width="340" alt="The Sleep timer window">
 
-**Resume.** When you start AudioTastic, it reopens the track you were playing, paused at the same position (*Settings › Playback › Resume* can also start playing, or start fresh). Long files such as audiobooks and DJ mixes (20 minutes or longer by default) remember their position on their own, even when you play something else in between; `»` marks them in the playlist.
+**Resume.** When you start AudioTastic, it reopens the track you were playing, paused at the same position (*Settings › Playback › Resume* can also start playing, or start fresh). Long files such as audiobooks and DJ mixes (20 minutes or longer by default) remember their position on their own, even when you play something else in between; `»` marks them in the playlist. A file is only kept open while it plays: while playback is paused or stopped, you can move, rename or delete it (and its folder), and a file that is missing when its turn comes is skipped.
 
 **Output.** *Settings › Output* chooses the sound device (right-click the volume slider for a quick choice) and how AudioTastic uses it:
 

@@ -44,7 +44,14 @@ internal sealed class SyntheticSource(int sampleRate, int channels, long lengthF
         return frames;
     }
 
-    public void Seek(long frame) => _position = Math.Clamp(frame, 0, lengthFrames);
+    public void Seek(long frame)
+    {
+        FirstSeek ??= frame;
+        _position = Math.Clamp(frame, 0, lengthFrames);
+    }
+
+    /// <summary>The frame of the first seek (e.g. where a reopened file was asked to start).</summary>
+    public long? FirstSeek { get; private set; }
 
     public void Dispose() => Disposed = true;
 }
@@ -122,6 +129,15 @@ internal sealed class FakeAudioOutput : IAudioOutput
     public IReadOnlyList<DeviceFormat> GetDeviceFormats(AudioDeviceInfo? device) => DeviceFormats;
     public bool Capture { get; set; }
     public long Renders;
+
+    /// <summary>A stalled device: while set, nothing is pulled (the decks stand still while the engine plays).</summary>
+    public bool Hold
+    {
+        get => Volatile.Read(ref _hold);
+        set => Volatile.Write(ref _hold, value);
+    }
+
+    private bool _hold;
 
     public IReadOnlyList<AudioDeviceInfo> Devices { get; set; } =
     [
@@ -224,6 +240,11 @@ internal sealed class FakeAudioOutput : IAudioOutput
         var buffer = new float[BlockFrames * Format!.Value.Channels];
         while (_running)
         {
+            if (Hold)
+            {
+                Thread.Sleep(1);
+                continue;
+            }
             // This device pulls several times faster than real time. On a slow or busy machine (CI runners) the decoder
             // threads fall behind and the mixer would render underrun silence that a real device, pulling in real time,
             // never sees; so wait (up to 500 ms) until the decks can deliver, like the offline renderers do.

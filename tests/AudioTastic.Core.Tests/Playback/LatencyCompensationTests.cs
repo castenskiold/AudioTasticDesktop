@@ -68,7 +68,8 @@ public sealed class LatencyCompensationTests : IDisposable
 
         await _engine.OpenAsync([TempFiles.Touch(SyntheticFactory.PathFor("latency", rate, 10, 2))]);
         await Wait.UntilAsync(() => _engine.Graph.DeckA.PositionFrames > rate / 2);
-        await _engine.PauseAsync();
+        _output.Hold = true; // the deck stands still (pausing would close the file, PB-07)
+        await Task.Delay(50, TestContext.Current.CancellationToken);
         var handedOn = _engine.Graph.DeckA.PositionFrames;
         Assert.Equal(handedOn - latency, (long)Math.Round(_engine.Position.TotalSeconds * rate));
 
